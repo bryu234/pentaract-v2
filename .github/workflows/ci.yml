@@ -2,13 +2,16 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   backend:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +24,7 @@ jobs:
       - run: go test -race ./...
 
   frontend:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,7 +42,6 @@ jobs:
 
   publish-image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend, frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -46,33 +49,69 @@ jobs:
     concurrency:
       group: ghcr-publish-main
       cancel-in-progress: false
-    env:
-      IMAGE_NAME: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build the application image
-        shell: bash
-        run: |
-          image_name=$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
-          docker build --platform linux/amd64 --target runtime \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$image_name:sha-$GITHUB_SHA" .
-      - name: Publish to GitHub Container Registry
+        with:
+          fetch-depth: 0
+      - name: Sign in to GitHub Container Registry
         shell: bash
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Check for application changes since the published image
+        id: image-changes
+        shell: bash
         run: |
-          image_name=$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
-          commit_image="$image_name:sha-$GITHUB_SHA"
-          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image_name=$(printf 'ghcr.io/%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          printf 'IMAGE_NAME=%s\n' "$image_name" >> "$GITHUB_ENV"
+
+          published_revision=''
+          if image_config=$(docker buildx imagetools inspect "$image_name:main" --format '{{json .Image}}' 2>&1); then
+            published_revision=$(jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' <<< "$image_config")
+          else
+            case "$image_config" in
+              *"$image_name:main: not found"* | *"manifest unknown"* | *"name unknown"*)
+                echo 'No :main image in GHCR yet. Building the first image.'
+                ;;
+              *)
+                printf '%s\n' "$image_config" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+          if [[ "$published_revision" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$published_revision^{commit}"; then
+            changed_files=$(git diff --name-only "$published_revision" "$GITHUB_SHA" -- \
+              Dockerfile Dockerfile.dockerignore .dockerignore .gitattributes \
+              go.mod go.sum cmd/ internal/ migrations/ web/)
+            if [[ -z "$changed_files" ]]; then
+              echo 'Application files match the published image. Skipping build and push.'
+              echo 'required=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo 'required=true' >> "$GITHUB_OUTPUT"
+      - name: Build the application image
+        if: steps.image-changes.outputs.required == 'true'
+        shell: bash
+        run: |
+          docker build --platform linux/amd64 --target runtime \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE_NAME:sha-$GITHUB_SHA" .
+      - name: Publish to GitHub Container Registry
+        if: steps.image-changes.outputs.required == 'true'
+        shell: bash
+        run: |
+          commit_image="$IMAGE_NAME:sha-$GITHUB_SHA"
           docker push "$commit_image"
 
           main_ref=$(git ls-remote --exit-code origin refs/heads/main)
           main_sha=${main_ref%%[[:space:]]*}
           if [[ "$main_sha" == "$GITHUB_SHA" ]]; then
-            docker tag "$commit_image" "$image_name:main"
-            docker push "$image_name:main"
+            docker tag "$commit_image" "$IMAGE_NAME:main"
+            docker push "$IMAGE_NAME:main"
           else
             echo "Skipping :main because this commit is no longer the tip of main."
           fi
