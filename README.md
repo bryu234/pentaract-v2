@@ -62,7 +62,7 @@ Open <http://localhost:8088>. On first launch:
 3. Open **Settings** and enter the channel ID and bot token.
 4. Enable **Cloud logOut** if the token was used with `api.telegram.org` during channel setup.
 
-The first Local Bot API build compiles TDLib and can take several minutes.
+The app runs from `ghcr.io/bryu234/pentaract-v2:main`. If the package is private, sign in to `ghcr.io` before starting. The first Local Bot API build compiles TDLib and can take several minutes.
 
 ## Commands
 
@@ -96,6 +96,8 @@ Telegram receives only authenticated encrypted chunks. The bot token is encrypte
 Use HTTPS or a private VPN outside a trusted LAN. See [SECURITY.md](SECURITY.md) for vulnerability reports.
 
 ## Development
+
+To run the current source locally, run `make build` and set `PENTARACT_APP_IMAGE=pentaract-v2-app` in `.env`. For a native ARM64 build, also set `PENTARACT_APP_PLATFORM=linux/arm64`.
 
 ```bash
 make test

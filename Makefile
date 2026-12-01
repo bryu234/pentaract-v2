@@ -40,7 +40,7 @@ init: ## Create local config and generate the encryption master key
 	@chmod 600 data/secrets/master.key 2>/dev/null || true
 	@echo "Initialized configuration; keep your recovery key offline and set Telegram API credentials"
 
-up: doctor check-ports ## Build and start the complete stack
+up: doctor check-ports ## Start the stack with the configured application image
 	@$(COMPOSE) up -d --build --remove-orphans
 
 prod-up: doctor check-ports check-production-ports ## Start with Caddy and automatic HTTPS
@@ -49,8 +49,8 @@ prod-up: doctor check-ports check-production-ports ## Start with Caddy and autom
 down: ## Stop containers without deleting persistent data
 	@$(COMPOSE) down
 
-restart: doctor ## Restart only the application container
-	@$(COMPOSE) up -d --build --no-deps app
+restart: doctor ## Recreate only the application container
+	@$(COMPOSE) up -d --no-deps --force-recreate app
 
 ps: ## Show service status
 	@$(COMPOSE) ps
@@ -58,8 +58,9 @@ ps: ## Show service status
 logs: ## Follow application and Telegram API logs
 	@$(COMPOSE) logs -f --tail=100 app telegram-bot-api
 
-build: ## Build all production images
-	@$(COMPOSE) build
+build: ## Build a local pentaract-v2-app image and the Telegram Bot API image
+	@docker build --target runtime --tag pentaract-v2-app .
+	@$(COMPOSE) build telegram-bot-api
 
 test: ## Run backend and frontend tests
 	@$(COMPOSE) run --rm --no-deps app-test
