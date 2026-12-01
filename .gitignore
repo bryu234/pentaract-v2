@@ -17,3 +17,5 @@ master.key
 database.dump
 restore.json
 *.dump
+
+.DS_Store
