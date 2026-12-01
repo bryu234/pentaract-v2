@@ -9,9 +9,40 @@ on:
 permissions:
   contents: read
 
+env:
+  APP_INPUT_PATHS: >-
+    Dockerfile Dockerfile.dockerignore .dockerignore .gitattributes
+    go.mod go.sum cmd/ internal/ migrations/ web/
+
 jobs:
-  backend:
+  pr-changes:
     if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      app-changed: ${{ steps.diff.outputs.app-changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check for application changes in the pull request
+        id: diff
+        shell: bash
+        run: |
+          read -r -a app_paths <<< "$APP_INPUT_PATHS"
+          # HEAD is the test merge commit. Its first parent is the PR base.
+          changed_files=$(git diff --name-only HEAD^1 HEAD -- "${app_paths[@]}")
+          if [[ -n "$changed_files" ]]; then
+            echo 'app-changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No application files changed. Skipping tests.'
+            echo 'app-changed=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  backend:
+    needs: pr-changes
+    if: >-
+      ${{ !cancelled() &&
+          (needs.pr-changes.result == 'failure' || needs.pr-changes.outputs.app-changed == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +55,10 @@ jobs:
       - run: go test -race ./...
 
   frontend:
-    if: github.event_name == 'pull_request'
+    needs: pr-changes
+    if: >-
+      ${{ !cancelled() &&
+          (needs.pr-changes.result == 'failure' || needs.pr-changes.outputs.app-changed == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -81,9 +115,8 @@ jobs:
           fi
 
           if [[ "$published_revision" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$published_revision^{commit}"; then
-            changed_files=$(git diff --name-only "$published_revision" "$GITHUB_SHA" -- \
-              Dockerfile Dockerfile.dockerignore .dockerignore .gitattributes \
-              go.mod go.sum cmd/ internal/ migrations/ web/)
+            read -r -a app_paths <<< "$APP_INPUT_PATHS"
+            changed_files=$(git diff --name-only "$published_revision" "$GITHUB_SHA" -- "${app_paths[@]}")
             if [[ -z "$changed_files" ]]; then
               echo 'Application files match the published image. Skipping build and push.'
               echo 'required=false' >> "$GITHUB_OUTPUT"
