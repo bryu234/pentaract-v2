@@ -62,7 +62,7 @@ TELEGRAM_API_HASH=<API_HASH>
 3. В **Settings** укажите ID канала и bot token.
 4. Включите **Cloud logOut**, если токен использовался через `api.telegram.org` для получения ID канала.
 
-Первая сборка Local Bot API компилирует TDLib и может занять несколько минут.
+Приложение запускается из образа `ghcr.io/bryu234/pentaract-v2:main`. Если пакет приватный, перед запуском войдите в `ghcr.io`. Первая сборка Local Bot API компилирует TDLib и может занять несколько минут.
 
 ## Команды
 
@@ -96,6 +96,8 @@ Telegram получает только зашифрованные части с 
 За пределами доверенной локальной сети используйте HTTPS или приватный VPN. Уязвимости описаны в [SECURITY.md](SECURITY.md).
 
 ## Разработка
+
+Чтобы запустить приложение из текущих исходников, выполните `make build` и задайте `PENTARACT_APP_IMAGE=pentaract-v2-app` в `.env`. Если собираете нативный образ на ARM64, также задайте `PENTARACT_APP_PLATFORM=linux/arm64`.
 
 ```bash
 make test

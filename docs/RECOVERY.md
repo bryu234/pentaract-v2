@@ -69,6 +69,18 @@ and an upload size/timeout suitable for large files. Secure cookies are enabled.
 Set `PENTARACT_PUBLIC_URL` to the actual HTTPS URL. Check port availability before
 starting any alternative local setup. Do not start the Caddy production profile.
 
+To apply the latest application image on the same server, run these commands in
+the existing project directory:
+
+```sh
+docker compose config -q && docker compose pull app && docker compose up -d --no-deps --wait app
+```
+
+The app uses `ghcr.io/bryu234/pentaract-v2:main` by default. If the package is
+private, sign in to `ghcr.io` with an account that can read the package before
+pulling. Keep the same Compose project name, `.env` and `data/` directory so the
+new container connects to the existing PostgreSQL and Telegram Bot API services.
+
 For a verification import into a disposable empty PostgreSQL database, use
 `pentaract catalog-verify` with `RECOVERY_VERIFY_DATABASE_URL`. It downloads only
 the two smallest files of at most 5 MiB each and compares their checksums.

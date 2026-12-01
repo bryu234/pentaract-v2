@@ -37,9 +37,8 @@ services:
     networks: [pentaract]
 
   app:
-    build:
-      context: .
-      target: runtime
+    image: ${PENTARACT_APP_IMAGE:-ghcr.io/bryu234/pentaract-v2:main}
+    platform: ${PENTARACT_APP_PLATFORM:-linux/amd64}
     restart: unless-stopped
     env_file:
       - path: .env

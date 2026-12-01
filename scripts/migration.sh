@@ -38,7 +38,8 @@ restore)
   if ss -ltnH | awk '{print $4}' | grep -Eq "(^|:)$port$"; then echo 'PORT occupied'; exit 1; fi
  else echo 'Install lsof or ss for port verification'; exit 1; fi
  test -z "$(docker compose ps --status running --services | sed -n '/^app$/p')" || { echo 'Application must be stopped'; exit 1; }
- docker compose build app telegram-bot-api
+ docker compose pull app
+ docker compose build telegram-bot-api
  docker compose run --rm --no-deps -v "$input:/migration:ro" -v "$PWD:/target" -e PUBLIC_URL -e PORT="$port" app migration-config
  docker compose run --rm --no-deps --entrypoint sh -v "$PWD:/target" app -c 'chown "$1:$2" /target/.env' sh "$(id -u)" "$(id -g)"
  docker compose config -q
