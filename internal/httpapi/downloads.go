@@ -247,3 +247,45 @@ func (s *Server) downloadFolder(w http.ResponseWriter, r *http.Request, id uuid.
 		panic(http.ErrAbortHandler)
 	}
 }
+
+func parseRange(header string, size int64) (start, end int64, partial bool, err error) {
+	if size == 0 {
+		return 0, -1, false, nil
+	}
+	start, end = 0, size-1
+	if header == "" {
+		return start, end, false, nil
+	}
+	if !strings.HasPrefix(header, "bytes=") || strings.Contains(header, ",") {
+		return 0, 0, false, errors.New("only one byte range is supported")
+	}
+	parts := strings.SplitN(strings.TrimPrefix(header, "bytes="), "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, false, errors.New("invalid byte range")
+	}
+	if parts[0] == "" {
+		suffix, e := strconv.ParseInt(parts[1], 10, 64)
+		if e != nil || suffix <= 0 {
+			return 0, 0, false, errors.New("invalid byte range")
+		}
+		if suffix > size {
+			suffix = size
+		}
+		start = size - suffix
+	} else {
+		start, err = strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || start < 0 || start >= size {
+			return 0, 0, false, errors.New("invalid byte range")
+		}
+		if parts[1] != "" {
+			end, err = strconv.ParseInt(parts[1], 10, 64)
+			if err != nil || end < start {
+				return 0, 0, false, errors.New("invalid byte range")
+			}
+			if end >= size {
+				end = size - 1
+			}
+		}
+	}
+	return start, end, true, nil
+}

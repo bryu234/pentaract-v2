@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+
 	"github.com/bryu234/pentaract-v2/internal/cryptostore"
 	"github.com/bryu234/pentaract-v2/internal/database"
 	"github.com/bryu234/pentaract-v2/internal/telegram"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zeebo/blake3"
-	"os"
 )
 
 // Verify imports the real pinned catalog into an explicitly supplied empty DB,
@@ -56,73 +57,81 @@ func Verify(ctx context.Context, source, target *pgxpool.Pool, tg *telegram.Clie
 	if before != after {
 		return errors.New("catalog record count mismatch")
 	}
-	rows, e := target.Query(ctx, `SELECT id,size,wrapped_key,plain_hash FROM nodes WHERE state='ready' AND size<=5242880 ORDER BY size LIMIT 2`)
-	if e != nil {
-		return e
+	files, err := verificationSamples(ctx, target)
+	if err != nil {
+		return err
 	}
-	type file struct {
-		id        uuid.UUID
-		size      int64
-		key, hash []byte
+	for _, sample := range files {
+		if err := verifySample(ctx, target, tg, string(token), key, sample); err != nil {
+			return err
+		}
 	}
-	var files []file
+	return nil
+}
+
+type verificationSample struct {
+	id        uuid.UUID
+	size      int64
+	key, hash []byte
+}
+
+func verificationSamples(ctx context.Context, target *pgxpool.Pool) ([]verificationSample, error) {
+	rows, err := target.Query(ctx, `SELECT id,size,wrapped_key,plain_hash FROM nodes WHERE state='ready' AND size<=5242880 ORDER BY size LIMIT 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []verificationSample
 	for rows.Next() {
-		var f file
-		if e = rows.Scan(&f.id, &f.size, &f.key, &f.hash); e != nil {
-			rows.Close()
-			return e
+		var sample verificationSample
+		if err := rows.Scan(&sample.id, &sample.size, &sample.key, &sample.hash); err != nil {
+			return nil, err
 		}
-		files = append(files, f)
+		files = append(files, sample)
 	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return e
+	return files, rows.Err()
+}
+
+func verifySample(ctx context.Context, target *pgxpool.Pool, tg *telegram.Client, token string, key []byte, sample verificationSample) error {
+	plainKey, err := cryptostore.OpenSecret(key, sample.key)
+	if err != nil {
+		return err
 	}
-	for _, f := range files {
-		plainKey, e := cryptostore.OpenSecret(key, f.key)
-		if e != nil {
-			return e
+	chunks, err := target.Query(ctx, `SELECT position,plain_offset,telegram_file_id,cipher_hash FROM file_chunks WHERE node_id=$1 ORDER BY position`, sample.id)
+	if err != nil {
+		return err
+	}
+	defer chunks.Close()
+
+	digest := blake3.New()
+	for chunks.Next() {
+		var position int
+		var offset int64
+		var id string
+		var hash []byte
+		if err := chunks.Scan(&position, &offset, &id, &hash); err != nil {
+			return err
 		}
-		chunks, e := target.Query(ctx, `SELECT position,plain_offset,telegram_file_id,cipher_hash FROM file_chunks WHERE node_id=$1 ORDER BY position`, f.id)
-		if e != nil {
-			return e
+		path, err := tg.ResolveFile(ctx, token, id)
+		if err != nil {
+			return err
 		}
-		h := blake3.New()
-		for chunks.Next() {
-			var position int
-			var offset int64
-			var id string
-			var hash []byte
-			if e = chunks.Scan(&position, &offset, &id, &hash); e != nil {
-				chunks.Close()
-				return e
-			}
-			path, e := tg.ResolveFile(ctx, string(token), id)
-			if e != nil {
-				chunks.Close()
-				return e
-			}
-			input, e := os.Open(path)
-			if e != nil {
-				chunks.Close()
-				return e
-			}
-			e = cryptostore.DecryptChunk(input, h, plainKey, f.id, position, hash, offset, 0, f.size-1)
-			input.Close()
-			if e != nil {
-				chunks.Close()
-				return e
-			}
+		input, err := os.Open(path)
+		if err != nil {
+			return err
 		}
-		e = chunks.Err()
-		chunks.Close()
-		if e != nil {
-			return e
+		err = cryptostore.DecryptChunk(input, digest, plainKey, sample.id, position, hash, offset, 0, sample.size-1)
+		input.Close()
+		if err != nil {
+			return err
 		}
-		if !bytes.Equal(h.Sum(nil), f.hash) {
-			return errors.New("restored file checksum mismatch")
-		}
+	}
+	if err := chunks.Err(); err != nil {
+		return err
+	}
+	if !bytes.Equal(digest.Sum(nil), sample.hash) {
+		return errors.New("restored file checksum mismatch")
 	}
 	return nil
 }

@@ -42,8 +42,7 @@ func (p *Processor) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			var paused bool
-			if err := p.DB.QueryRow(ctx, `SELECT paused FROM recovery_status WHERE id=1`).Scan(&paused); err != nil || paused {
+			if !p.writesEnabled(ctx) {
 				continue
 			}
 			if err := recovery.Publish(ctx, p.DB, p.Telegram, p.MasterKey, p.Config.SharedDir); err != nil {
@@ -53,13 +52,18 @@ func (p *Processor) Run(ctx context.Context) {
 			p.processNext(ctx)
 		case <-trashTicker.C:
 			// Prune catalog entries only. Telegram messages are deliberately retained.
-			var paused bool
-			if err := p.DB.QueryRow(ctx, `SELECT paused FROM recovery_status WHERE id=1`).Scan(&paused); err == nil && !paused {
+			if p.writesEnabled(ctx) {
 				p.cleanupExpiredUploads(ctx)
 				p.purgeTrash(ctx)
 			}
 		}
 	}
+}
+
+func (p *Processor) writesEnabled(ctx context.Context) bool {
+	var paused bool
+	err := p.DB.QueryRow(ctx, `SELECT paused FROM recovery_status WHERE id=1`).Scan(&paused)
+	return err == nil && !paused
 }
 
 func (p *Processor) cleanupExpiredUploads(ctx context.Context) {
