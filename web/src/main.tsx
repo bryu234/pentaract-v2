@@ -6,6 +6,7 @@ import { api, formatBytes, NodeItem, progressPercent, setCSRF, uploadFile, sched
 import './tailwind.css'
 import './styles.css'
 import {FlowButton} from '@/components/ui/flow-button'
+import { OtpInput, OTP_LENGTH } from '@/components/ui/otp-input'
 import {ShareDialog,SharedFilePage} from './shares'
 import { useWorkspaceNavigation, type FolderLocation } from './navigation'
 
@@ -42,21 +43,148 @@ function Setup({onDone}:{onDone:()=>void}) {
 }
 
 function Login({onDone}:{onDone:()=>void}) {
- const[email,setEmail]=useState(''),[password,setPassword]=useState(''),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[step,setStep]=useState<'password'|'otp'>('password'),[leaving,setLeaving]=useState(false),[success,setSuccess]=useState(false)
- const transition=async(next:'password'|'otp')=>{setLeaving(true);await new Promise(resolve=>setTimeout(resolve,160));setStep(next);setCode('');setError('');setLeaving(false)}
- useEffect(()=>{if(step!=='otp')return;const timer=setTimeout(()=>{setPassword('');setCode('');setStep('password');setError('Введите пароль ещё раз.')},5*60*1000);return()=>clearTimeout(timer)},[step])
- useEffect(()=>{if(!busy)document.getElementById(step==='password'?'login-email':'login-code')?.focus()},[step,busy])
- const submit=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');try{
-  if(step==='password'){await api('/auth/password',{method:'POST',body:JSON.stringify({email,password})});await transition('otp')}
-  else{const result=await api<{csrf_token:string}>('/auth/login',{method:'POST',body:JSON.stringify({email,password,code})});setPassword('');setCode('');setCSRF(result.csrf_token);setSuccess(true);await new Promise(resolve=>setTimeout(resolve,220));onDone()}
- }catch(e){const message=(e as Error).message;if(message==='invalid credentials'){if(step==='otp'){setPassword('');await transition('password')};setError('Неверный логин или пароль.')}else if(message==='invalid second factor'){setError('Неверный код. Попробуйте ещё раз.');setCode('')}else setError(message)}finally{setBusy(false)}}
- return <main className="auth-page"><section className={`auth-card ${success?'auth-complete':''}`} aria-label="Вход в Pentaract"><Brand/><div className={`auth-stage ${leaving?'auth-stage-leaving':''}`} key={step}><h1>{step==='password'?'Вход в Pentaract':'Подтвердите вход'}</h1><p className="auth-description">{step==='password'?'Введите логин и пароль.':'Введите код из приложения аутентификации или код восстановления.'}</p><form className="login-form" onSubmit={submit} aria-busy={busy}>
- {error&&<div className="login-summary" role="alert">{error}</div>}
- {step==='password'?<><div className="login-field"><label className="field-label" htmlFor="login-email">Логин</label><input autoFocus className="field" id="login-email" type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} disabled={busy} required/></div><div className="login-field"><label className="field-label" htmlFor="login-password">Пароль</label><input className="field" id="login-password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={busy} required/></div></>:<div className="login-field"><label className="field-label" htmlFor="login-code">Код подтверждения</label><input autoFocus className="field auth-code" id="login-code" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} disabled={busy} required/></div>}
- <FlowButton type="submit" className="w-full min-h-[50px]" text={success?'Готово':busy?'Проверяем…':step==='password'?'Войти':'Подтвердить'} loading={busy&&!success} disabled={busy}/>
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [step, setStep] = useState<'password' | 'otp'>('password')
+  const [leaving, setLeaving] = useState(false)
+  const [success, setSuccess] = useState(false)
+  const [recoveryMode, setRecoveryMode] = useState(false)
+  const otpStep = step === 'otp'
+  const invalidCodeMessage = 'Неверный код. Попробуйте ещё раз.'
+  const invalidCode = error === invalidCodeMessage
+  const codeDescription = error ? 'login-description login-error' : 'login-description'
+  const codeReady = recoveryMode ? code.trim().length > 0 : code.length === OTP_LENGTH
+  const locked = busy || leaving || success
 
- {step==='otp'&&<button className="auth-back" type="button" disabled={busy} onClick={()=>{setPassword('');void transition('password')}}>Назад к паролю</button>}
- </form></div></section></main>
+  async function transition(next: 'password' | 'otp') {
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setLeaving(true)
+      await new Promise(resolve => setTimeout(resolve, 160))
+    }
+    setStep(next)
+    setCode('')
+    setError('')
+    setRecoveryMode(false)
+    setLeaving(false)
+  }
+
+  useEffect(() => {
+    if (!otpStep) return
+    const timer = setTimeout(() => {
+      setPassword('')
+      setCode('')
+      setRecoveryMode(false)
+      setStep('password')
+      setError('Введите пароль ещё раз.')
+    }, 5 * 60 * 1000)
+    return () => clearTimeout(timer)
+  }, [otpStep])
+
+  useEffect(() => {
+    if (!locked) document.getElementById(otpStep ? 'login-code' : 'login-email')?.focus()
+  }, [otpStep, recoveryMode, locked])
+
+  function updateCode(value: string) {
+    setCode(value)
+    if (invalidCode) setError('')
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (locked || (otpStep && !codeReady)) return
+    setBusy(true)
+    setError('')
+    try {
+      if (!otpStep) {
+        await api('/auth/password', { method: 'POST', body: JSON.stringify({ email, password }) })
+        await transition('otp')
+      } else {
+        const result = await api<{ csrf_token: string }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, code }) })
+        setPassword('')
+        setCode('')
+        setCSRF(result.csrf_token)
+        setSuccess(true)
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          await new Promise(resolve => setTimeout(resolve, 220))
+        }
+        onDone()
+      }
+    } catch (error) {
+      const message = (error as Error).message
+      if (message === 'invalid credentials') {
+        if (otpStep) {
+          setPassword('')
+          await transition('password')
+        }
+        setError('Неверный логин или пароль.')
+      } else if (message === 'invalid second factor') {
+        setError(invalidCodeMessage)
+        setCode('')
+      } else {
+        setError(message)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <section className={`auth-card${otpStep ? ' auth-card-otp' : ''}${success ? ' auth-complete' : ''}`} aria-label="Вход в Pentaract">
+        <Brand />
+        <div className={`auth-stage${leaving ? ' auth-stage-leaving' : ''}`} key={step}>
+          <h1>{otpStep ? 'Подтвердите вход' : 'Вход в Pentaract'}</h1>
+          <p className="auth-description" id="login-description">
+            {!otpStep ? 'Введите логин и пароль.' : recoveryMode ? 'Введите один из сохранённых кодов восстановления.' : 'Введите 6 цифр из приложения-аутентификатора.'}
+          </p>
+          <form className="login-form" onSubmit={submit} aria-busy={busy}>
+            {error && <div className="login-summary" id="login-error" role="alert">{error}</div>}
+            {!otpStep ? (
+              <>
+                <div className="login-field">
+                  <label className="field-label" htmlFor="login-email">Логин</label>
+                  <input className="field" id="login-email" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} disabled={locked} required />
+                </div>
+                <div className="login-field">
+                  <label className="field-label" htmlFor="login-password">Пароль</label>
+                  <input className="field" id="login-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={locked} required />
+                </div>
+                <FlowButton type="submit" className="w-full min-h-[50px]" text={busy ? 'Проверяем…' : 'Войти'} loading={busy} disabled={locked} />
+              </>
+            ) : (
+              <>
+                {recoveryMode ? (
+                  <div className="login-field">
+                    <label className="field-label" htmlFor="login-code">Код восстановления</label>
+                    <input className="field auth-code" id="login-code" value={code} onChange={e => updateCode(e.target.value)} disabled={locked} aria-describedby={codeDescription} aria-invalid={invalidCode} autoCapitalize="none" spellCheck={false} required />
+                  </div>
+                ) : (
+                  <OtpInput id="login-code" value={code} onChange={updateCode} disabled={locked} invalid={invalidCode} describedBy={codeDescription} />
+                )}
+                <button className="btn auth-otp-submit" type="submit" disabled={locked || !codeReady}>
+                  {success ? 'Готово' : busy ? 'Проверяем…' : 'Подтвердить вход'}
+                </button>
+                <div className="auth-otp-actions">
+                  <button className="auth-back" type="button" disabled={locked} onClick={() => {
+                    setCode('')
+                    setError('')
+                    setRecoveryMode(!recoveryMode)
+                  }}>{recoveryMode ? 'Использовать код из приложения' : 'Использовать код восстановления'}</button>
+                  <button className="auth-back" type="button" disabled={locked} onClick={() => {
+                    setPassword('')
+                    void transition('password')
+                  }}>Назад к паролю</button>
+                </div>
+              </>
+            )}
+          </form>
+        </div>
+      </section>
+    </main>
+  )
 }
 
 function Dashboard({email,onLogout}:{email:string;onLogout:()=>void}) {
