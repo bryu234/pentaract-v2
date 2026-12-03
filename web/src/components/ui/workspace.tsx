@@ -10,25 +10,17 @@ export function Brand() {
   )
 }
 export function Intro({
-  eyebrow,
   title,
-  description,
   action,
 }: {
-  eyebrow: string
   title: string
-  description: string
   action?: ReactNode
 }) {
   return (
-    <div className="page-intro">
-      <div>
-        <span className="eyebrow">{eyebrow}</span>
-        <h1>{title}</h1>
-        <p className="lead">{description}</p>
-      </div>
+    <header className="page-intro">
+      <h1>{title}</h1>
       {action}
-    </div>
+    </header>
   )
 }
 export function Feedback({
@@ -63,7 +55,7 @@ export function Empty({
   action,
 }: {
   title: string
-  description: string
+  description?: string
   action?: ReactNode
 }) {
   return (
@@ -72,7 +64,7 @@ export function Empty({
         <FolderOutlined />
       </span>
       <h2>{title}</h2>
-      <p>{description}</p>
+      {description && <p>{description}</p>}
       {action}
     </div>
   )

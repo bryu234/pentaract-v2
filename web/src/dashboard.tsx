@@ -36,7 +36,6 @@ export function Dashboard({
         <div className="mobile-brand">
           <span className="brand-mark">P</span>Pentaract
         </div>
-        <span className="nav-label">Хранилище</span>
         <nav className="nav" aria-label="Основная навигация">
           <button
             aria-current={tab === 'files' ? 'page' : undefined}
@@ -60,10 +59,6 @@ export function Dashboard({
             Настройки
           </button>
         </nav>
-        <div className="sidebar-foot">
-          <strong>Личное пространство</strong>
-          <span>Ваши файлы и папки.</span>
-        </div>
       </aside>
       <main className="main">
         <div className="page">

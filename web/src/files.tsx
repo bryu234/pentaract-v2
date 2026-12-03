@@ -85,9 +85,7 @@ export function Files({
   return (
     <section className="page">
       <Intro
-        eyebrow="Личное пространство"
         title={parent.name}
-        description="Ваши файлы и папки в одном спокойном рабочем пространстве."
         action={
           <div className="file-header-actions">
             <RecoveryStatus />
@@ -175,11 +173,6 @@ export function Files({
         ) : (
           <Empty
             title={search ? 'Ничего не найдено' : 'Папка пуста'}
-            description={
-              search
-                ? 'Попробуйте другое название или очистите поиск.'
-                : 'Загрузите файл или создайте новую папку.'
-            }
             action={
               search ? (
                 <button className="btn" onClick={() => setSearch('')}>

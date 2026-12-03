@@ -14,6 +14,7 @@ export function Trash() {
     queryKey: ['trash'],
     queryFn: () => api<{ items: NodeItem[] }>('/trash'),
   })
+  const items = listing.data?.items ?? []
   const [error, setError] = useState('')
   const restore = async (id: string) => {
     try {
@@ -27,19 +28,15 @@ export function Trash() {
   }
   return (
     <section className="page">
-      <Intro
-        eyebrow="Управление файлами"
-        title="Корзина"
-        description="Удалённые файлы и папки хранятся 3 дня, затем удаляются из корзины автоматически."
-      />
+      <Intro title="Корзина" />
       {error && <Feedback>{error}</Feedback>}
       <div className="panel">
-        <div className="panel-head">
-          <span className="panel-title">Удалённые элементы</span>
-          <span className="panel-subtitle">
-            {listing.data?.items.length ?? 0} элементов
-          </span>
-        </div>
+        {items.length > 0 && (
+          <div className="panel-head">
+            <span className="panel-title">Удалённые элементы</span>
+            <span className="panel-subtitle">{items.length} элементов</span>
+          </div>
+        )}
         {listing.isError ? (
           <Empty
             title="Не удалось загрузить корзину"
@@ -47,8 +44,8 @@ export function Trash() {
           />
         ) : listing.isLoading ? (
           <div className="empty">Загрузка…</div>
-        ) : listing.data?.items.length ? (
-          listing.data.items.map((item) => (
+        ) : items.length > 0 ? (
+          items.map((item) => (
             <div className="file-row" key={item.id}>
               <div className="file-main">
                 <span
@@ -86,10 +83,7 @@ export function Trash() {
             </div>
           ))
         ) : (
-          <Empty
-            title="Корзина пуста"
-            description="Удалённые файлы и папки появятся здесь."
-          />
+          <Empty title="Корзина пуста" />
         )}
       </div>
     </section>
