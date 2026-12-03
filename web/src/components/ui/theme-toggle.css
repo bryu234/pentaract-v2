@@ -1,0 +1,54 @@
+.theme-toggle {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, 24px);
+  place-items: center;
+  flex: none;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--muted);
+  transition: border-color var(--speed) var(--ease);
+}
+
+.theme-toggle:hover {
+  border-color: var(--accent);
+}
+
+.theme-toggle-thumb {
+  position: absolute;
+  inset-inline-start: 4px;
+  top: calc(50% - 12px);
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 240ms var(--ease);
+}
+
+.theme-toggle svg {
+  position: relative;
+  width: 15px;
+  height: 15px;
+  transform: scale(.9);
+  transition: color 240ms var(--ease), transform 240ms var(--ease);
+}
+
+.theme-toggle[aria-pressed='true'] .theme-toggle-thumb {
+  transform: translateX(24px);
+}
+
+.theme-toggle[aria-pressed='false'] .theme-toggle-sun,
+.theme-toggle[aria-pressed='true'] .theme-toggle-moon {
+  color: var(--accent);
+  transform: rotate(-12deg) scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle,
+  .theme-toggle-thumb,
+  .theme-toggle svg { transition: none; }
+}
