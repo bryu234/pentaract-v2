@@ -6,6 +6,7 @@ import {
   Settings as SettingsIcon,
 } from '@mui/icons-material'
 import { Brand, Feedback } from '@/components/ui/workspace'
+import { ThemeToggle } from '@/components/ui/theme-toggle'
 import { Files } from './files'
 import { useWorkspaceNavigation } from './navigation'
 import { TelegramSettings } from './telegram-settings'
@@ -68,11 +69,12 @@ export function Dashboard({
         <div className="page">
           <header className="topbar">
             <span className="topbar-label">Pentaract</span>
-            <span className="topbar-user">
-              <span>{email}</span>
+            <div className="topbar-user">
+              <span className="topbar-email">{email}</span>
               <span className="avatar" aria-hidden="true">
                 {email.slice(0, 2).toUpperCase()}
               </span>
+              <ThemeToggle />
               <button
                 className="logout-btn"
                 onClick={logout}
@@ -81,7 +83,7 @@ export function Dashboard({
                 <Logout />
                 Выйти
               </button>
-            </span>
+            </div>
           </header>
           {logoutError && <Feedback>{logoutError}</Feedback>}
         </div>
