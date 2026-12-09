@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { AccountDialog } from '@/components/ui/account-dialog'
 import { OTP_LENGTH } from '@/components/ui/otp-input'
 import { SecondFactorInput } from '@/components/ui/second-factor-input'
 import { Feedback } from '@/components/ui/workspace'
@@ -62,7 +63,7 @@ function TotpDialog({
   onClose: () => void
   onChange: () => Promise<unknown>
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const [step, setStep] = useState<'password' | 'code' | 'recovery-codes' | 'status-changed'>('password')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -74,15 +75,9 @@ function TotpDialog({
   const disabling = action === 'disable'
   const codeReady = recoveryMode ? code.trim().length > 0 : code.length === OTP_LENGTH
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current
-    dialog?.showModal()
-    return () => dialog?.close()
-  }, [])
-
   useEffect(() => {
     if (busy) return
-    dialogRef.current?.querySelector<HTMLElement>('[data-step-focus], #totp-code')?.focus()
+    bodyRef.current?.querySelector<HTMLElement>('[data-step-focus], #totp-code')?.focus()
   }, [step, recoveryMode, busy])
 
   useEffect(() => {
@@ -163,93 +158,83 @@ function TotpDialog({
     : disabling ? 'Отключение двухфакторной аутентификации' : 'Подключение двухфакторной аутентификации'
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="dialog totp-dialog"
-      aria-labelledby="totp-dialog-title"
-      onCancel={(event) => {
-        event.preventDefault()
-        if (!busy) onClose()
-      }}
-    >
-      <div className="dialog-head">
-        <h2 id="totp-dialog-title">{title}</h2>
-        <button type="button" className="icon-btn" aria-label="Закрыть" onClick={onClose} disabled={busy}>×</button>
-      </div>
-      {step === 'status-changed' ? (
-        <Feedback>Статус двухфакторной аутентификации изменился.</Feedback>
-      ) : step === 'recovery-codes' ? (
-        <div className="login-form">
-          <Feedback>Сохраните одноразовые коды восстановления.</Feedback>
-          <pre className="recovery-codes">{recoveryCodes.join('\n')}</pre>
-          <button className="btn btn-primary" data-step-focus onClick={onClose} disabled={busy}>Я сохранил коды</button>
-        </div>
-      ) : (
-        <form className="login-form" onSubmit={submit} aria-busy={busy}>
-          {error && <div className="login-summary" id="totp-error" role="alert">{error}</div>}
-          {step === 'password' ? (
-            <>
-              <div className="login-field">
-                <label className="field-label" htmlFor="totp-password">Текущий пароль</label>
-                <input
-                  className="field"
-                  id="totp-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  data-step-focus
+    <AccountDialog title={title} busy={busy} onClose={onClose}>
+      <div ref={bodyRef}>
+        {step === 'status-changed' ? (
+          <Feedback>Статус двухфакторной аутентификации изменился.</Feedback>
+        ) : step === 'recovery-codes' ? (
+          <div className="login-form">
+            <Feedback>Сохраните одноразовые коды восстановления.</Feedback>
+            <pre className="recovery-codes">{recoveryCodes.join('\n')}</pre>
+            <button className="btn btn-primary" data-step-focus onClick={onClose} disabled={busy}>Я сохранил коды</button>
+          </div>
+        ) : (
+          <form className="login-form" onSubmit={submit} aria-busy={busy}>
+            {error && <div className="login-summary" id="totp-error" role="alert">{error}</div>}
+            {step === 'password' ? (
+              <>
+                <div className="login-field">
+                  <label className="field-label" htmlFor="totp-password">Текущий пароль</label>
+                  <input
+                    className="field"
+                    id="totp-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    data-step-focus
+                    disabled={busy}
+                    required
+                  />
+                </div>
+                <button className="btn btn-primary" disabled={busy}>{busy ? 'Проверяем…' : 'Продолжить'}</button>
+              </>
+            ) : (
+              <>
+                {enrollment && (
+                  <div className="totp-enrollment">
+                    <p>Отсканируйте QR-код в приложении-аутентификаторе.</p>
+                    <img className="totp-qr" src={enrollment.qr_code_data_url} alt="QR-код для подключения аутентификатора" width="304" height="304" />
+                    <details>
+                      <summary>Ввести ключ вручную</summary>
+                      <input className="field" aria-label="Ключ для приложения-аутентификатора" value={enrollment.manual_secret} readOnly />
+                    </details>
+                    <a className="auth-back" href={enrollment.otpauth_uri}>Открыть в приложении</a>
+                  </div>
+                )}
+                <p id="totp-description" className="totp-code-description">
+                  {recoveryMode ? 'Введите один из сохранённых кодов восстановления.' : 'Введите 6 цифр из приложения-аутентификатора.'}
+                </p>
+                <SecondFactorInput
+                  id="totp-code"
+                  value={code}
+                  onChange={updateCode}
+                  invalid={error === invalidCodeMessage}
                   disabled={busy}
-                  required
+                  describedBy={error ? 'totp-description totp-error' : 'totp-description'}
+                  recoveryMode={recoveryMode}
                 />
-              </div>
-              <button className="btn btn-primary" disabled={busy}>{busy ? 'Проверяем…' : 'Продолжить'}</button>
-            </>
-          ) : (
-            <>
-              {enrollment && (
-                <div className="totp-enrollment">
-                  <p>Отсканируйте QR-код в приложении-аутентификаторе.</p>
-                  <img className="totp-qr" src={enrollment.qr_code_data_url} alt="QR-код для подключения аутентификатора" width="304" height="304" />
-                  <details>
-                    <summary>Ввести ключ вручную</summary>
-                    <input className="field" aria-label="Ключ для приложения-аутентификатора" value={enrollment.manual_secret} readOnly />
-                  </details>
-                  <a className="auth-back" href={enrollment.otpauth_uri}>Открыть в приложении</a>
-                </div>
-              )}
-              <p id="totp-description" className="totp-code-description">
-                {recoveryMode ? 'Введите один из сохранённых кодов восстановления.' : 'Введите 6 цифр из приложения-аутентификатора.'}
-              </p>
-              <SecondFactorInput
-                id="totp-code"
-                value={code}
-                onChange={updateCode}
-                invalid={error === invalidCodeMessage}
-                disabled={busy}
-                describedBy={error ? 'totp-description totp-error' : 'totp-description'}
-                recoveryMode={recoveryMode}
-              />
-              <button className="btn auth-otp-submit" disabled={busy || !codeReady}>
-                {busy ? 'Проверяем…' : disabling ? 'Отключить' : 'Подключить'}
-              </button>
-              {disabling && (
-                <div className="auth-otp-actions">
-                  <button type="button" className="auth-back" disabled={busy} onClick={() => {
-                    updateCode('')
-                    setRecoveryMode(!recoveryMode)
-                  }}>
-                    {recoveryMode ? 'Использовать код из приложения' : 'Использовать код восстановления'}
-                  </button>
-                  <button type="button" className="auth-back" disabled={busy} onClick={() => resetToPassword()}>
-                    Назад к паролю
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </form>
-      )}
-    </dialog>
+                <button className="btn auth-otp-submit" disabled={busy || !codeReady}>
+                  {busy ? 'Проверяем…' : disabling ? 'Отключить' : 'Подключить'}
+                </button>
+                {disabling && (
+                  <div className="auth-otp-actions">
+                    <button type="button" className="auth-back" disabled={busy} onClick={() => {
+                      updateCode('')
+                      setRecoveryMode(!recoveryMode)
+                    }}>
+                      {recoveryMode ? 'Использовать код из приложения' : 'Использовать код восстановления'}
+                    </button>
+                    <button type="button" className="auth-back" disabled={busy} onClick={() => resetToPassword()}>
+                      Назад к паролю
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </form>
+        )}
+      </div>
+    </AccountDialog>
   )
 }

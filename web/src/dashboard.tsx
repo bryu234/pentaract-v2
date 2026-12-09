@@ -9,6 +9,7 @@ import { Brand, Feedback, Intro } from '@/components/ui/workspace'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
 import { Files } from './files'
 import { useWorkspaceNavigation } from './navigation'
+import { PasswordSettings } from './password-settings'
 import { RecoveryStatus } from './recovery-status'
 import { TelegramSettings } from './telegram-settings'
 import { TotpSettings } from './totp-settings'
@@ -97,6 +98,7 @@ export function Dashboard({
           <section className="page">
             <Intro title="Настройки" action={<RecoveryStatus />} />
             <div className="settings-panels">
+              <PasswordSettings />
               <TotpSettings />
               <TelegramSettings />
             </div>
