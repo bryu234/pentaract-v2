@@ -1,13 +1,19 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/draw"
+	"image/png"
 	"net/http"
 
 	"github.com/bryu234/pentaract-v2/internal/auth"
 	"github.com/bryu234/pentaract-v2/internal/cryptostore"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/pquerna/otp"
 )
 
 func (s *Server) totpStatus(w http.ResponseWriter, r *http.Request) {
@@ -70,14 +76,17 @@ func (s *Server) startTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	s.withTOTPAccount(w, r, false, func(tx pgx.Tx, account totpAccount) {
-		if !auth.VerifyPassword(account.passwordHash, in.Password) {
-			s.LoginGuard.failure("totp:" + account.UserID.String())
-			problem(w, 422, "invalid password")
+		if !s.checkTOTPPassword(w, account, in.Password) {
 			return
 		}
 		secret, uri, err := auth.GenerateTOTP(account.email, "Pentaract V2")
 		if err != nil {
 			problem(w, 500, "cannot generate TOTP")
+			return
+		}
+		qr, err := totpQRCode(uri)
+		if err != nil {
+			problem(w, 500, "cannot generate TOTP QR code")
 			return
 		}
 		sealed, err := cryptostore.SealSecret(s.MasterKey, []byte(secret))
@@ -94,7 +103,7 @@ func (s *Server) startTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
 			problem(w, 500, "cannot start TOTP enrollment")
 			return
 		}
-		writeJSON(w, 201, map[string]any{"enrollment_id": id, "manual_secret": secret, "otpauth_uri": uri})
+		writeJSON(w, 201, map[string]any{"enrollment_id": id, "manual_secret": secret, "otpauth_uri": uri, "qr_code_data_url": qr})
 	})
 }
 
@@ -138,6 +147,49 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func totpQRCode(uri string) (string, error) {
+	key, err := otp.NewKeyFromURL(uri)
+	if err != nil {
+		return "", err
+	}
+	code, err := key.Image(240, 240)
+	if err != nil {
+		return "", err
+	}
+	const margin = 32
+	bounds := code.Bounds()
+	canvas := image.NewGray(image.Rect(0, 0, bounds.Dx()+2*margin, bounds.Dy()+2*margin))
+	draw.Draw(canvas, canvas.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(canvas, bounds.Sub(bounds.Min).Add(image.Pt(margin, margin)), code, bounds.Min, draw.Src)
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, canvas); err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngData.Bytes()), nil
+}
+
+func (s *Server) verifyDisableTOTPPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Password string }
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	s.withTOTPAccount(w, r, true, func(_ pgx.Tx, account totpAccount) {
+		if !s.checkTOTPPassword(w, account, in.Password) {
+			return
+		}
+		w.WriteHeader(204)
+	})
+}
+
+func (s *Server) checkTOTPPassword(w http.ResponseWriter, account totpAccount, password string) bool {
+	if auth.VerifyPassword(account.passwordHash, password) {
+		return true
+	}
+	s.LoginGuard.failure("totp:" + account.UserID.String())
+	problem(w, 422, "invalid password")
+	return false
+}
+
 func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Password, Code string }
 	if !decodeJSON(w, r, &in) {
@@ -146,9 +198,7 @@ func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	s.withTOTPAccount(w, r, true, func(tx pgx.Tx, account totpAccount) {
 		key := "totp:" + account.UserID.String()
-		if !auth.VerifyPassword(account.passwordHash, in.Password) {
-			s.LoginGuard.failure(key)
-			problem(w, 422, "invalid password")
+		if !s.checkTOTPPassword(w, account, in.Password) {
 			return
 		}
 		valid, err := s.verifySecondFactor(ctx, tx, account.UserID, account.secret, in.Code)

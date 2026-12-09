@@ -378,3 +378,14 @@
   .auth-stage,.auth-card,.otp-cell { transition:none; }
   .otp-input:focus + .otp-cells .otp-cell[data-active="true"] { transform:none; }
 }
+
+.totp-dialog { width:min(calc(100% - 32px),420px); max-height:88dvh; color:var(--ink); }
+.totp-dialog::backdrop { background:var(--backdrop); }
+.totp-dialog .dialog-head { margin-bottom:20px; }
+.totp-dialog .login-form { gap:16px; }
+.totp-enrollment { display:grid; justify-items:center; gap:10px; text-align:center; }
+.totp-enrollment p,.totp-code-description { margin:0; text-align:center; font-size:14px; }
+.totp-enrollment details { width:100%; }
+.totp-enrollment summary { cursor:pointer; font-size:14px; }
+.totp-enrollment details .field { margin-top:8px; }
+.totp-qr { display:block; width:min(100%,224px); height:auto; }

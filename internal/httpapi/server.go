@@ -48,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 			private.Get("/settings/2fa", s.totpStatus)
 			private.Post("/settings/2fa/enrollment", s.protectLogin(g, s.startTOTPEnrollment))
 			private.Post("/settings/2fa/enable", s.protectLogin(g, s.enableTOTP))
+			private.Post("/settings/2fa/disable/password", s.protectLogin(g, s.verifyDisableTOTPPassword))
 			private.Post("/settings/2fa/disable", s.protectLogin(g, s.disableTOTP))
 			private.Get("/settings/telegram", s.getTelegramSettings)
 			private.Put("/settings/telegram", s.putTelegramSettings)
