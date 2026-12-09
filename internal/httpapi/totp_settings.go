@@ -26,47 +26,14 @@ func (s *Server) totpStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"enabled": enabled})
 }
 
-type totpAccount struct {
-	session
-	email, passwordHash string
-	secret              []byte
-	enabled             bool
-}
-
-func (s *Server) withTOTPAccount(w http.ResponseWriter, r *http.Request, enabled bool, action func(pgx.Tx, totpAccount)) {
-	ctx := r.Context()
-	account := totpAccount{session: ctx.Value(sessionKey).(session)}
-	key := "totp:" + account.UserID.String()
-	if blocked, wait := s.LoginGuard.accountBlocked(key); blocked {
-		rateDenied(w, wait)
-		return
-	}
-	tx, err := s.DB.Begin(ctx)
-	if err != nil {
-		problem(w, 500, "database error")
-		return
-	}
-	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `SELECT email,password_hash,totp_secret_enc,totp_enabled FROM users WHERE id=$1 AND setup_completed FOR UPDATE`, account.UserID).Scan(&account.email, &account.passwordHash, &account.secret, &account.enabled)
-	if err != nil {
-		problem(w, 500, "cannot read account")
-		return
-	}
-	var sessionID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>clock_timestamp() AND created_at+interval '24 hours'>clock_timestamp() FOR UPDATE`, account.ID, account.UserID).Scan(&sessionID)
-	if err == pgx.ErrNoRows {
-		problem(w, 401, "session expired")
-		return
-	}
-	if err != nil {
-		problem(w, 500, "database error")
-		return
-	}
-	if account.enabled != enabled {
-		problem(w, 409, "2FA status changed")
-		return
-	}
-	action(tx, account)
+func (s *Server) withTOTPAccount(w http.ResponseWriter, r *http.Request, enabled bool, action func(pgx.Tx, settingsAccount)) {
+	s.withSettingsAccount(w, r, func(tx pgx.Tx, account settingsAccount) {
+		if account.enabled != enabled {
+			problem(w, 409, "2FA status changed")
+			return
+		}
+		action(tx, account)
+	})
 }
 
 func (s *Server) startTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
@@ -75,8 +42,8 @@ func (s *Server) startTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	s.withTOTPAccount(w, r, false, func(tx pgx.Tx, account totpAccount) {
-		if !s.checkTOTPPassword(w, account, in.Password) {
+	s.withTOTPAccount(w, r, false, func(tx pgx.Tx, account settingsAccount) {
+		if !s.checkSettingsPassword(w, account, in.Password) {
 			return
 		}
 		secret, uri, err := auth.GenerateTOTP(account.email, "Pentaract V2")
@@ -116,7 +83,7 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	s.withTOTPAccount(w, r, false, func(tx pgx.Tx, account totpAccount) {
+	s.withTOTPAccount(w, r, false, func(tx pgx.Tx, account settingsAccount) {
 		var sealed []byte
 		err := tx.QueryRow(ctx, `SELECT secret_enc FROM totp_enrollments WHERE user_id=$1 AND session_id=$2 AND id=$3 AND expires_at>clock_timestamp()`, account.UserID, account.ID, in.EnrollmentID).Scan(&sealed)
 		if err == pgx.ErrNoRows {
@@ -133,16 +100,16 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !auth.ValidateTOTP(in.Code, string(secret)) {
-			s.LoginGuard.failure("totp:" + account.UserID.String())
+			s.LoginGuard.failure(account.attemptKey())
 			problem(w, 422, "invalid second factor")
 			return
 		}
 		codes, err := activateTOTP(ctx, tx, account.UserID, sealed)
-		if err != nil || finishTOTPChange(ctx, tx, account.session) != nil {
+		if err != nil || finishAccountChange(ctx, tx, account.session) != nil {
 			problem(w, 500, "cannot enable TOTP")
 			return
 		}
-		s.LoginGuard.reset("totp:" + account.UserID.String())
+		s.LoginGuard.reset(account.attemptKey())
 		writeJSON(w, 200, map[string][]string{"recovery_codes": codes})
 	})
 }
@@ -173,21 +140,12 @@ func (s *Server) verifyDisableTOTPPassword(w http.ResponseWriter, r *http.Reques
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	s.withTOTPAccount(w, r, true, func(_ pgx.Tx, account totpAccount) {
-		if !s.checkTOTPPassword(w, account, in.Password) {
+	s.withTOTPAccount(w, r, true, func(_ pgx.Tx, account settingsAccount) {
+		if !s.checkSettingsPassword(w, account, in.Password) {
 			return
 		}
 		w.WriteHeader(204)
 	})
-}
-
-func (s *Server) checkTOTPPassword(w http.ResponseWriter, account totpAccount, password string) bool {
-	if auth.VerifyPassword(account.passwordHash, password) {
-		return true
-	}
-	s.LoginGuard.failure("totp:" + account.UserID.String())
-	problem(w, 422, "invalid password")
-	return false
 }
 
 func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
@@ -196,9 +154,9 @@ func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	s.withTOTPAccount(w, r, true, func(tx pgx.Tx, account totpAccount) {
-		key := "totp:" + account.UserID.String()
-		if !s.checkTOTPPassword(w, account, in.Password) {
+	s.withTOTPAccount(w, r, true, func(tx pgx.Tx, account settingsAccount) {
+		key := account.attemptKey()
+		if !s.checkSettingsPassword(w, account, in.Password) {
 			return
 		}
 		valid, err := s.verifySecondFactor(ctx, tx, account.UserID, account.secret, in.Code)
@@ -215,7 +173,7 @@ func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			_, err = tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id=$1`, account.UserID)
 		}
-		if err != nil || finishTOTPChange(ctx, tx, account.session) != nil {
+		if err != nil || finishAccountChange(ctx, tx, account.session) != nil {
 			problem(w, 500, "cannot disable TOTP")
 			return
 		}
@@ -241,14 +199,4 @@ func activateTOTP(ctx context.Context, tx pgx.Tx, userID uuid.UUID, sealed []byt
 		}
 	}
 	return codes, nil
-}
-
-func finishTOTPChange(ctx context.Context, tx pgx.Tx, sess session) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM totp_enrollments WHERE user_id=$1`, sess.UserID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND id<>$2`, sess.UserID, sess.ID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }

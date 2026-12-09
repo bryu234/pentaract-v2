@@ -164,8 +164,38 @@ func TestTOTPSettingsLifecycle(t *testing.T) {
 	login := map[string]string{"email": email, "password": password, "code": owner.Recovery[1]}
 	call("POST", "/auth/login", login, nil, "", 401)
 	login["code"] = enabled.Recovery[0]
-	call("POST", "/auth/login", login, nil, "", 200)
+	_, other = call("POST", "/auth/login", login, nil, "", 200)
 	call("POST", "/auth/login", login, nil, "", 401)
-	call("POST", "/settings/2fa/disable", map[string]string{"password": password, "code": codeFor(pending.Secret)}, current, owner.CSRF, 204)
 
+	const changePath = "/settings/password"
+	const newPassword = "new-fixture-password-456"
+	change := map[string]string{"current_password": password, "new_password": newPassword}
+	call("POST", changePath, change, nil, "", 401)
+	call("POST", changePath, change, current, "", 403)
+	call("POST", changePath, map[string]string{"current_password": "wrong", "new_password": newPassword}, current, owner.CSRF, 422)
+	call("POST", changePath, map[string]string{"current_password": password, "new_password": "short"}, current, owner.CSRF, 422)
+	verified, cookie = call("POST", "/auth/password", credentials, nil, "", 200)
+	if !verified.OTP || cookie != nil {
+		t.Fatal("validation failures should leave the old login valid")
+	}
+	call("POST", changePath, change, current, owner.CSRF, 204)
+	call("GET", "/auth/session", nil, other, "", 401)
+	call("GET", "/auth/session", nil, current, "", 200)
+	call("POST", "/auth/password", credentials, nil, "", 401)
+	credentials["password"] = newPassword
+	verified, cookie = call("POST", "/auth/password", credentials, nil, "", 200)
+	if !verified.OTP || cookie != nil {
+		t.Fatal("the new password should still require the second factor")
+	}
+	call("POST", "/auth/login", map[string]string{"email": email, "password": newPassword, "code": enabled.Recovery[1]}, nil, "", 200)
+	call("POST", "/settings/2fa/disable", map[string]string{"password": newPassword, "code": codeFor(pending.Secret)}, current, owner.CSRF, 204)
+
+	const passwordWithTOTPOff = "fixture-password-789"
+	call("POST", changePath, map[string]string{"current_password": newPassword, "new_password": passwordWithTOTPOff}, current, owner.CSRF, 204)
+	call("POST", "/auth/password", credentials, nil, "", 401)
+	credentials["password"] = passwordWithTOTPOff
+	result, cookie := call("POST", "/auth/password", credentials, nil, "", 200)
+	if result.OTP || cookie == nil {
+		t.Fatal("password-only login should work after changing the password")
+	}
 }

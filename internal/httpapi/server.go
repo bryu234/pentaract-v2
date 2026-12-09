@@ -45,6 +45,7 @@ func (s *Server) Handler() http.Handler {
 			private.Get("/auth/session", s.currentSession)
 			private.Delete("/auth/session", s.logout)
 			private.Get("/recovery/status", s.recoveryStatus)
+			private.Post("/settings/password", s.protectLogin(g, s.changePassword))
 			private.Get("/settings/2fa", s.totpStatus)
 			private.Post("/settings/2fa/enrollment", s.protectLogin(g, s.startTOTPEnrollment))
 			private.Post("/settings/2fa/enable", s.protectLogin(g, s.enableTOTP))
