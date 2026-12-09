@@ -5,11 +5,13 @@ import {
   Logout,
   Settings as SettingsIcon,
 } from '@mui/icons-material'
-import { Brand, Feedback } from '@/components/ui/workspace'
+import { Brand, Feedback, Intro } from '@/components/ui/workspace'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
 import { Files } from './files'
 import { useWorkspaceNavigation } from './navigation'
+import { RecoveryStatus } from './recovery-status'
 import { TelegramSettings } from './telegram-settings'
+import { TotpSettings } from './totp-settings'
 import { Trash } from './trash'
 
 export function Dashboard({
@@ -92,7 +94,13 @@ export function Dashboard({
         ) : tab === 'trash' ? (
           <Trash />
         ) : (
-          <TelegramSettings />
+          <section className="page">
+            <Intro title="Настройки" action={<RecoveryStatus />} />
+            <div className="settings-panels">
+              <TotpSettings />
+              <TelegramSettings />
+            </div>
+          </section>
         )}
       </main>
     </div>

@@ -36,7 +36,7 @@ func TestTwoStepLogin(t *testing.T) {
 	sealed, _ := cryptostore.SealSecret(key, []byte(secret))
 	hash, _ := auth.HashPassword("fixture-password-123")
 	id := uuid.New()
-	_, e = db.Exec(ctx, `INSERT INTO users(id,email,password_hash,totp_secret_enc,totp_enabled) VALUES($1,'steps@example.test',$2,$3,true)`, id, hash, sealed)
+	_, e = db.Exec(ctx, `INSERT INTO users(id,email,password_hash,totp_secret_enc,totp_enabled,setup_completed) VALUES($1,'steps@example.test',$2,$3,true,true)`, id, hash, sealed)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -47,7 +47,7 @@ func TestSecurityIntegration(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if s.consumeRecoveryCode(ctx, id, "FIXTURE-CODE") {
+			if consumed, _ := consumeRecoveryCode(ctx, db, id, "FIXTURE-CODE"); consumed {
 				wins.Add(1)
 			}
 		}()
@@ -56,13 +56,18 @@ func TestSecurityIntegration(t *testing.T) {
 	if wins.Load() != 1 {
 		t.Fatalf("recovery accepted %d times", wins.Load())
 	}
-	r := httptest.NewRequest("POST", "/", nil)
-	w := httptest.NewRecorder()
-	_, e = s.createSession(w, r, id)
+	tx, e := db.Begin(ctx)
 	if e != nil {
 		t.Fatal(e)
 	}
-	cookie := w.Result().Cookies()[0]
+	defer tx.Rollback(ctx)
+	_, cookie, e := s.createSession(ctx, tx, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(ctx); e != nil {
+		t.Fatal(e)
+	}
 	if cookie.MaxAge > 86400 || cookie.Expires.After(time.Now().Add(24*time.Hour+time.Second)) {
 		t.Fatal("session exceeds day")
 	}
