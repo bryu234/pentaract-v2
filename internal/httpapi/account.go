@@ -10,6 +10,7 @@ import (
 	"github.com/bryu234/pentaract-v2/internal/auth"
 	"github.com/bryu234/pentaract-v2/internal/cryptostore"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type contextKey string
@@ -17,6 +18,7 @@ type contextKey string
 const sessionKey contextKey = "session"
 
 type session struct {
+	ID      uuid.UUID
 	UserID  uuid.UUID
 	CSRF    string
 	Expires time.Time
@@ -24,7 +26,7 @@ type session struct {
 
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 	var exists bool
-	if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE totp_enabled)`).Scan(&exists); err != nil {
+	if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE setup_completed)`).Scan(&exists); err != nil {
 		problem(w, 500, "database error")
 		return
 	}
@@ -69,9 +71,17 @@ func (s *Server) verifySetup(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
+	ctx := r.Context()
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		problem(w, 500, "database error")
+		return
+	}
+	defer tx.Rollback(ctx)
 	var userID uuid.UUID
 	var sealed []byte
-	if err := s.DB.QueryRow(r.Context(), `SELECT id,totp_secret_enc FROM users WHERE NOT totp_enabled LIMIT 1`).Scan(&userID, &sealed); err != nil {
+	err = tx.QueryRow(ctx, `SELECT id,totp_secret_enc FROM users WHERE NOT setup_completed AND NOT EXISTS(SELECT 1 FROM users WHERE setup_completed) LIMIT 1 FOR UPDATE`).Scan(&userID, &sealed)
+	if err != nil {
 		problem(w, 409, "no pending setup")
 		return
 	}
@@ -80,38 +90,29 @@ func (s *Server) verifySetup(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "invalid TOTP code")
 		return
 	}
-	codes, hashes, err := auth.GenerateRecoveryCodes(10)
+	codes, err := activateTOTP(ctx, tx, userID, sealed)
 	if err != nil {
-		problem(w, 500, "cannot generate recovery codes")
-		return
-	}
-	tx, err := s.DB.Begin(r.Context())
-	if err != nil {
-		problem(w, 500, "database error")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	if _, err = tx.Exec(r.Context(), `UPDATE users SET totp_enabled=true WHERE id=$1`, userID); err == nil {
-		for _, hash := range hashes {
-			_, err = tx.Exec(r.Context(), `INSERT INTO recovery_codes(id,user_id,code_hash) VALUES($1,$2,$3)`, uuid.New(), userID, hash)
-			if err != nil {
-				break
-			}
-		}
-	}
-	if err != nil || tx.Commit(r.Context()) != nil {
 		problem(w, 500, "cannot complete setup")
 		return
 	}
-	csrf, err := s.createSession(w, r, userID)
-	if err != nil {
-		problem(w, 500, "cannot create session")
+	csrf, cookie, err := s.createSession(ctx, tx, userID)
+	if err != nil || tx.Commit(ctx) != nil {
+		problem(w, 500, "cannot complete setup")
 		return
 	}
+	http.SetCookie(w, cookie)
 	writeJSON(w, 200, map[string]any{"csrf_token": csrf, "recovery_codes": codes})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	s.loginStep(w, r, false)
+}
+
+func (s *Server) verifyPassword(w http.ResponseWriter, r *http.Request) {
+	s.loginStep(w, r, true)
+}
+
+func (s *Server) loginStep(w http.ResponseWriter, r *http.Request, passwordStep bool) {
 	var in struct{ Email, Password, Code string }
 	if !decodeJSON(w, r, &in) {
 		return
@@ -121,52 +122,76 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		rateDenied(w, wait)
 		return
 	}
+	ctx := r.Context()
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		problem(w, 500, "database error")
+		return
+	}
+	defer tx.Rollback(ctx)
 	var userID uuid.UUID
 	var passwordHash string
 	var sealed []byte
 	var enabled bool
-	err := s.DB.QueryRow(r.Context(), `SELECT id,password_hash,totp_secret_enc,totp_enabled FROM users WHERE email=$1`, strings.ToLower(strings.TrimSpace(in.Email))).Scan(&userID, &passwordHash, &sealed, &enabled)
-	if err != nil || !enabled || !auth.VerifyPassword(passwordHash, in.Password) {
+	err = tx.QueryRow(ctx, `SELECT id,password_hash,totp_secret_enc,totp_enabled FROM users WHERE email=$1 AND setup_completed FOR UPDATE`, strings.ToLower(strings.TrimSpace(in.Email))).Scan(&userID, &passwordHash, &sealed, &enabled)
+	if err != nil && err != pgx.ErrNoRows {
+		problem(w, 500, "database error")
+		return
+	}
+	if err == pgx.ErrNoRows || !auth.VerifyPassword(passwordHash, in.Password) {
 		s.LoginGuard.failure(key)
-		time.Sleep(300 * time.Millisecond)
+		if !passwordStep {
+			_ = tx.Rollback(ctx)
+			time.Sleep(300 * time.Millisecond)
+		}
 		problem(w, 401, "invalid credentials")
 		return
 	}
-	secret, err := cryptostore.OpenSecret(s.MasterKey, sealed)
-	valid := err == nil && auth.ValidateTOTP(in.Code, string(secret))
-	if !valid {
-		valid = s.consumeRecoveryCode(r.Context(), userID, in.Code)
-	}
-	if !valid {
-		s.LoginGuard.failure(key)
-		problem(w, 401, "invalid second factor")
+	if enabled && passwordStep {
+		writeJSON(w, 200, map[string]bool{"otp_required": true})
 		return
 	}
-	s.LoginGuard.reset(key)
-	csrf, err := s.createSession(w, r, userID)
-	if err != nil {
+	if !enabled && !passwordStep {
+		problem(w, 409, "authentication mode changed")
+		return
+	}
+	if enabled {
+		valid, err := s.verifySecondFactor(ctx, tx, userID, sealed, in.Code)
+		if err != nil {
+			problem(w, 500, "cannot verify second factor")
+			return
+		}
+		if !valid {
+			s.LoginGuard.failure(key)
+			problem(w, 401, "invalid second factor")
+			return
+		}
+	}
+	csrf, cookie, err := s.createSession(ctx, tx, userID)
+	if err != nil || tx.Commit(ctx) != nil {
 		problem(w, 500, "cannot create session")
 		return
 	}
-	writeJSON(w, 200, map[string]string{"csrf_token": csrf})
+	s.LoginGuard.reset(key)
+	http.SetCookie(w, cookie)
+	writeJSON(w, 200, map[string]any{"csrf_token": csrf, "otp_required": false})
 }
 
-func (s *Server) createSession(w http.ResponseWriter, r *http.Request, userID uuid.UUID) (string, error) {
+func (s *Server) createSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (string, *http.Cookie, error) {
 	raw, hash, err := auth.RandomToken(32)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	csrf, _, err := auth.RandomToken(24)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	expires := auth.SessionExpiry()
-	_, err = s.DB.Exec(r.Context(), `INSERT INTO sessions(id,user_id,token_hash,csrf_token,expires_at) VALUES($1,$2,$3,$4,$5)`, uuid.New(), userID, hash, csrf, expires)
+	_, err = tx.Exec(ctx, `INSERT INTO sessions(id,user_id,token_hash,csrf_token,expires_at) VALUES($1,$2,$3,$4,$5)`, uuid.New(), userID, hash, csrf, expires)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	http.SetCookie(w, &http.Cookie{Name: "pv2_session", Value: raw, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: int(time.Until(expires).Seconds())})
-	return csrf, nil
+	return csrf, &http.Cookie{Name: "pv2_session", Value: raw, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: int(time.Until(expires).Seconds())}, nil
 }
 
 func (s *Server) authenticate(next http.Handler) http.Handler {
@@ -177,7 +202,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		var sess session
-		err = s.DB.QueryRow(r.Context(), `SELECT user_id,csrf_token,LEAST(expires_at,created_at+interval '24 hours') FROM sessions WHERE token_hash=$1 AND expires_at>now() AND created_at+interval '24 hours'>now()`, auth.TokenHash(cookie.Value)).Scan(&sess.UserID, &sess.CSRF, &sess.Expires)
+		err = s.DB.QueryRow(r.Context(), `SELECT id,user_id,csrf_token,LEAST(expires_at,created_at+interval '24 hours') FROM sessions WHERE token_hash=$1 AND expires_at>now() AND created_at+interval '24 hours'>now()`, auth.TokenHash(cookie.Value)).Scan(&sess.ID, &sess.UserID, &sess.CSRF, &sess.Expires)
 		if err != nil {
 			problem(w, 401, "session expired")
 			return
@@ -214,9 +239,24 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) consumeRecoveryCode(ctx context.Context, userID uuid.UUID, code string) bool {
-	hash := sha256.Sum256([]byte(strings.ToUpper(code)))
+type rowQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (s *Server) verifySecondFactor(ctx context.Context, db rowQuerier, userID uuid.UUID, sealed []byte, code string) (bool, error) {
+	secret, err := cryptostore.OpenSecret(s.MasterKey, sealed)
+	if err == nil && auth.ValidateTOTP(code, string(secret)) {
+		return true, nil
+	}
+	return consumeRecoveryCode(ctx, db, userID, code)
+}
+
+func consumeRecoveryCode(ctx context.Context, db rowQuerier, userID uuid.UUID, code string) (bool, error) {
+	hash := sha256.Sum256([]byte(strings.ToUpper(strings.TrimSpace(code))))
 	var consumed bool
-	err := s.DB.QueryRow(ctx, `UPDATE recovery_codes SET used_at=now() WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL RETURNING true`, userID, hash[:]).Scan(&consumed)
-	return err == nil && consumed
+	err := db.QueryRow(ctx, `UPDATE recovery_codes SET used_at=now() WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL RETURNING true`, userID, hash[:]).Scan(&consumed)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	return consumed, err
 }

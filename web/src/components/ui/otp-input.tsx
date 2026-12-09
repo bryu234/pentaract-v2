@@ -6,7 +6,7 @@ type OtpInputProps = {
   id: string
   value: string
   onChange: (value: string) => void
-  describedBy: string
+  describedBy?: string
   invalid: boolean
   disabled: boolean
 }

@@ -1,8 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Feedback, Intro } from '@/components/ui/workspace'
+import { Feedback } from '@/components/ui/workspace'
 import { api } from './api'
-import { RecoveryStatus } from './recovery-status'
 
 type TelegramConfig = {
   configured: boolean
@@ -51,14 +50,13 @@ export function TelegramSettings() {
     }
   }
   return (
-    <section className="page">
-      <Intro title="Настройки Telegram" action={<RecoveryStatus />} />
+    <>
       {settings.isError && (
         <Feedback>Не удалось загрузить настройки Telegram.</Feedback>
       )}
       <div className="panel settings-card">
         <div className="settings-heading">
-          <h2>Хранилище</h2>
+          <h2>Хранилище Telegram</h2>
           <span className="tag">
             {settings.data?.configured ? 'ПОДКЛЮЧЕНО' : 'НЕ НАСТРОЕНО'}
           </span>
@@ -124,6 +122,6 @@ export function TelegramSettings() {
           {message && <Feedback>{message}</Feedback>}
         </form>
       </div>
-    </section>
+    </>
   )
 }

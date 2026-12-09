@@ -58,26 +58,27 @@ export function useLogin(onDone: () => void) {
     setBusy(true)
     setError('')
     try {
-      if (!otpStep) {
-        await api('/auth/password', {
-          method: 'POST',
-          body: JSON.stringify({ email, password }),
-        })
-        await transition('otp')
-      } else {
-        const result = await api<{ csrf_token: string }>('/auth/login', {
+      const result = otpStep
+        ? await api<{ csrf_token: string }>('/auth/login', {
           method: 'POST',
           body: JSON.stringify({ email, password, code }),
         })
-        setPassword('')
-        setCode('')
-        setCSRF(result.csrf_token)
-        setSuccess(true)
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          await new Promise((resolve) => setTimeout(resolve, 220))
-        }
-        onDone()
+        : await api<{ otp_required: true } | { otp_required: false; csrf_token: string }>('/auth/password', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        })
+      if (!('csrf_token' in result)) {
+        await transition('otp')
+        return
       }
+      setPassword('')
+      setCode('')
+      setCSRF(result.csrf_token)
+      setSuccess(true)
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        await new Promise((resolve) => setTimeout(resolve, 220))
+      }
+      onDone()
     } catch (error) {
       const message = (error as Error).message
       if (message === 'invalid credentials') {
@@ -86,6 +87,10 @@ export function useLogin(onDone: () => void) {
           await transition('password')
         }
         setError('Неверный логин или пароль.')
+      } else if (message === 'authentication mode changed') {
+        setPassword('')
+        await transition('password')
+        setError('Настройки входа изменились. Введите пароль ещё раз.')
       } else if (message === 'invalid second factor') {
         setError(invalidCodeMessage)
         setCode('')
