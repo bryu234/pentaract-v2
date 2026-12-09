@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Brand } from '@/components/ui/workspace'
 import { FlowButton } from '@/components/ui/flow-button'
-import { OtpInput } from '@/components/ui/otp-input'
+import { SecondFactorInput } from '@/components/ui/second-factor-input'
 import { useLogin } from './use-login'
 
 export function Login({ onDone }: { onDone: () => void }) {
@@ -111,34 +111,15 @@ export function Login({ onDone }: { onDone: () => void }) {
               </>
             ) : (
               <>
-                {recoveryMode ? (
-                  <div className="login-field">
-                    <label className="field-label" htmlFor="login-code">
-                      Код восстановления
-                    </label>
-                    <input
-                      className="field auth-code"
-                      id="login-code"
-                      value={code}
-                      onChange={(e) => updateCode(e.target.value)}
-                      disabled={locked}
-                      aria-describedby={codeDescription}
-                      aria-invalid={invalidCode}
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      required
-                    />
-                  </div>
-                ) : (
-                  <OtpInput
-                    id="login-code"
-                    value={code}
-                    onChange={updateCode}
-                    disabled={locked}
-                    invalid={invalidCode}
-                    describedBy={codeDescription}
-                  />
-                )}
+                <SecondFactorInput
+                  id="login-code"
+                  value={code}
+                  onChange={updateCode}
+                  disabled={locked}
+                  invalid={invalidCode}
+                  describedBy={codeDescription}
+                  recoveryMode={recoveryMode}
+                />
                 <button
                   className="btn auth-otp-submit"
                   type="submit"
